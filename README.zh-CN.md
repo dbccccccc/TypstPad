@@ -108,11 +108,11 @@ x &= y + z
 
 ## 图片转 Typst · 实验功能
 
-在输入区选择**图片转 Typst**，然后选择、拖入或粘贴 PNG、JPEG、WebP 图片。建议使用裁切紧凑的单个印刷体公式，支持浅色和深色背景。
+在输入区选择**图片转 Typst**，然后选择、拖入或粘贴 PNG、JPEG、WebP 图片。建议使用裁切紧凑的单个印刷体公式（可以包含多行），支持浅色和深色背景。
 
-识别在浏览器中运行，不会上传图片。首次使用会下载内置的 **TypLens V1.1 INT8** 模型和运行时，其中模型权重约为 33.1 MB。识别前会将图片转换为灰度、统一背景明暗方向，并围绕公式内容裁切。检查生成的源码和预览后，再选择**在编辑器中使用**；此操作会替换当前编辑器内容。该功能暂不适合手写内容或整页文档。
+识别在浏览器中运行，不会上传图片。首次使用会下载内置的 **TypLens V2-Pro INT4** 模型和运行时，其中模型权重约为 84.9 MB。识别前会将图片转换为灰度、统一背景明暗方向，并围绕公式内容裁切，然后在保持宽高比的前提下划分为最多 1,024 个 16×16 像素的图块。模型在 Web Worker 中运行，识别期间编辑器不会卡顿。检查生成的源码和预览后，再选择**在编辑器中使用**；此操作会替换当前编辑器内容。该功能暂不适合手写内容或整页文档。
 
-模型直接生成原生 Typst。未完整生成或包含无效词元的结果会被阻止插入。模型细节与来源可查阅[模型说明](public/im2typst/model/MODEL_CARD.md)、[推理规范](public/im2typst/model/INFERENCE.md)和[第三方声明](public/im2typst/THIRD_PARTY_NOTICES.md)。
+模型直接生成原生 Typst。未完整生成或包含无效词元的结果会被阻止插入。与上游浏览器示例一致，显示结果前会把 `chevron.l … chevron.r` 中会拆分 `frac` 参数的逗号改写为 `comma`。模型细节与来源可查阅[模型说明](public/im2typst/model/MODEL_CARD.md)、[推理规范](public/im2typst/model/INFERENCE.md)和[第三方声明](public/im2typst/THIRD_PARTY_NOTICES.md)。
 
 ## 本地开发
 
@@ -267,4 +267,4 @@ TypstPad 源码采用 [MIT 许可证](LICENSE)。第三方依赖和模型资源�
 - [Radix UI](https://www.radix-ui.com/) 与 [Tailwind CSS](https://tailwindcss.com/)：界面基础组件与样式。
 - [latexlive.com](https://www.latexlive.com/)：早期界面部分设计的灵感来源。
 
-模型继承关系及 Pix2Text、TrOCR、IBEM、UniMER 等项目和数据集的署名信息见内置[模型声明](public/im2typst/model/NOTICE.md)。重新分发模型资源时，请保留[第三方声明](public/im2typst/THIRD_PARTY_NOTICES.md)。
+模型继承关系及 SigLIP 2、OleehyO/latex-formulas、linxy/LaTeX_OCR 等项目和数据集的署名信息见内置[模型声明](public/im2typst/model/NOTICE.md)。重新分发模型资源时，请保留[第三方声明](public/im2typst/THIRD_PARTY_NOTICES.md)。

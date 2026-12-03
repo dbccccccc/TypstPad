@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Split Typst Compiler** - Store the 28 MB Typst compiler as parts under Cloudflare's 25 MiB asset limit, joined into one file by a Worker that runs only for that URL
 
 ### Changed
+- **Image to Typst Model** - Upgrade to TypLens V2-Pro INT4, pinned to Hugging Face revision `622a92b484fdf5e9794eb612fd1c96f4a68b26a4`, with 84.9 MB of model weights. It recognizes multi-line derivations, and on the upstream set of 12 unseen screenshots its mean CDM F1 rises from 0.626 for V1.1 INT8 to 0.837
+- **Image Preprocessing** - Match V2-Pro's input: after V1.1's grayscale, background polarity, and content crop steps, the image becomes up to 1,024 patches of 16×16 pixels that keep its aspect ratio, with interpolated position embeddings, instead of a 384×384 square
+- **Background Recognition** - Run the model in a Web Worker, so the page stays responsive while large formulas are recognized
+- **Model Assets and Caching** - Refresh model metadata, checksums, provenance, English and Chinese descriptions, and the service worker cache for the new release. The model graphs are stored as parts of at most 25 MiB, which the app joins and checks after download, so no file exceeds Cloudflare's asset limit or GitHub's 50 MB recommendation
+- **Formula Repair** - Write a comma inside `chevron.l … chevron.r` that would split the arguments of `frac` as `comma`, as the upstream browser example does
 - **Typlet 0.2.0** - Update Typlet from 0.1.0. Equation show-set rules such as `#show math.equation: set text(fill: blue)` now render with Typlet, and text in Latin letters beyond Western European ones, such as `"Erdős"`, and in Chinese, Japanese, and Korean is laid out by Typlet instead of drawn as MathML
 - **CJK Image Exports with Typlet** - Export formulas with Chinese, Japanese, or Korean text as PNG, JPG, SVG, and HTML from Typlet's layout, with those characters in the system's serif font as in the preview
 - **Dependencies** - Update Vite, Vitest, minimatch, and DOMPurify to releases that clear the moderate-or-higher CI audit gate

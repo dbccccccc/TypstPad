@@ -2,51 +2,59 @@
 
 ## Released weights and metadata
 
-TypLens V1.1 is a fine-tuned derivative of Pix2Text-MFR-1.5, not the original
-random-initialized IBEM-im2typst Phase10 model. The FP32 and INT8 exports are
-variants of the same fine-tuned checkpoint. Copyright (c) 2026 dbcccc.
+TypLens V2-Pro combines a fine-tuned single-channel grayscale vision encoder
+derived from Google **SigLIP 2 NaFlex** (`google/siglip2-base-patch16-naflex`)
+with an original 8-layer RoPE/GQA/SwiGLU Typst decoder and 4,096-token
+math-aware byte-level vocabulary. The FP32, INT8, and INT4 ONNX exports are
+variants of the same checkpoint. Copyright (c) 2026 dbcccc.
 
-The project contributions to these weights and metadata are licensed under the
-MIT License, to the extent the contributors hold applicable licensable rights.
-Upstream rights and notices are retained. Keep LICENSE, this notice, and the
-licenses directory with redistributed model files. The MIT grant does not
-require publication of training code. No training source is included.
+Project-authored contributions to the model architecture, decoder weights,
+tokenizer, inference pipeline, and documentation are licensed under the
+**MIT License** ([LICENSE](LICENSE)), to the extent contributors hold
+applicable licensable rights. Upstream rights and notices are retained. Keep
+`LICENSE`, this `NOTICE.md`, and the `licenses/` directory with redistributed
+model files. No training source code or training datasets are included.
 
-## Pretrained parameters
+## Pretrained vision encoder attribution
 
-- Pix2Text-MFR-1.5 by BreezeDeus: [model card](https://huggingface.co/breezedeus/pix2text-mfr-1.5),
-  [pinned source revision](https://huggingface.co/breezedeus/pix2text-mfr-1.5/tree/1cef9f0bdcd6a4c63df7de1311fb0894593340cc).
-  The pinned model metadata declares MIT. The associated project's notice is
-  Copyright (c) 2022 BreezeDeus; retained in licenses/PIX2TEXT-MIT.txt.
-  [Upstream license](https://github.com/breezedeus/Pix2Text/blob/main/LICENSE).
-- The upstream model card attributes its initialization and architecture to
-  Microsoft's TrOCR. The corresponding Microsoft MIT notice is retained in
-  licenses/TROCR-MIT.txt.
-  [TrOCR project](https://github.com/microsoft/unilm/tree/master/trocr),
-  [license](https://github.com/microsoft/unilm/blob/master/LICENSE).
-
-Changes include native Typst output targets and vocabulary, a single-channel
-grayscale image projection, matched content-box preprocessing, retraining from
-the upstream-derived initializer, screenshot augmentation, a cached ONNX decoder
-export, and an optional dynamic INT8 weight export. V1.1 is the final 33,544-step
-checkpoint; it was not initialized from the released V1 checkpoint.
+- **SigLIP 2 (`google/siglip2-base-patch16-naflex`)** by Google LLC:
+  [model card](https://huggingface.co/google/siglip2-base-patch16-naflex),
+  licensed under the **Apache License, Version 2.0**
+  (full text retained in `licenses/SIGLIP2-APACHE-2.0.txt`).
+- Modifications made to the upstream vision encoder:
+  1. Analytically folded the 3-channel RGB patch projection (`768 × 768`) into a
+     1-channel grayscale luminance projection (`768 × 256`).
+  2. Fine-tuned jointly with a custom bridge and 8-layer Typst decoder on
+     printed mathematical formula screenshots under the `v2-gray-naflex-1024`
+     preprocessing contract.
+  3. Exported into a custom 2-graph KV-cache ONNX layout (FP32, dynamic INT8,
+     and 4-bit `MatMulNBits` INT4).
 
 ## Training-data attribution (datasets are not redistributed)
 
-- **IBEM**, Dan Anitei, Joan Andreu Sanchez, and Jose Miguel Benedi:
-  [Zenodo record 7963703](https://zenodo.org/records/7963703),
-  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  Formula crops and annotations were used to derive native Typst supervision.
-- **UniMER Dataset**, Bin Wang, Zhuangcheng Gu, Chao Xu, Bo Zhang, Botian Shi,
-  and Conghui He: [dataset card](https://huggingface.co/datasets/wanderkid/UniMER_Dataset),
-  source revision 2343ddd963290469da36ca83e3a56c66e068add9.
-  The dataset card declares Apache-2.0 and identifies component sources including
-  Pix2tex, arXiv, CROHME and HME100K. It also gives a separate copyright-related
-  download instruction for HME100K. The selected training images were not all
-  traced to component-level rights. This release does not represent that every
-  component image has a uniform license or provide a separate commercial-rights
-  clearance for those source materials.
+TypLens V2-Pro was trained on native Typst pairs compiled and verified from:
 
-No dataset images, original annotations, or source PDFs are included. The model
-license does not relicense those materials. Runtime libraries, Typst, MiTeX, and
-ONNX Runtime binaries are also not included and retain their own licenses.
+- **OleehyO/latex-formulas (`cleaned_formulas`)**:
+  [Hugging Face dataset](https://huggingface.co/datasets/OleehyO/latex-formulas).
+  Printed ArXiv formula images and LaTeX annotations converted to canonical
+  Typst and filtered via Typst 0.15 compilation.
+- **linxy/LaTeX_OCR (`full` printed split only)**:
+  [Hugging Face dataset](https://huggingface.co/datasets/linxy/LaTeX_OCR).
+  Printed formula images and annotations converted to canonical Typst and
+  filtered via Typst 0.15 compilation. Handwritten splits were excluded.
+- **Project-authored synthetic Typst corpus**:
+  260,000 original multi-line derivations, nested calculus expressions, dense
+  accent formulas, matrices, and `cases(...)` expressions rendered directly
+  with Typst 0.15.
+
+No dataset images, upstream annotations, or source PDFs are redistributed in
+this repository or model archives. This release does not relicense upstream
+datasets. Typst, `tex2typst`, and ONNX Runtime binaries are not part of the
+model weights archive and retain their own licenses.
+
+## Optional browser example
+
+The `browser/` directory provides MIT-licensed inference source without training
+code. Its ready-to-run ZIP bundles ONNX Runtime Web 1.22.0; see
+`browser/NOTICE.md` and `browser/licenses/` for Microsoft MIT/third-party
+notices and the Pillow-compatible bicubic resampler attribution.

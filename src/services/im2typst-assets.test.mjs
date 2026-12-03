@@ -25,27 +25,46 @@ describe('bundled image recognizer assets', () => {
     }
   })
 
-  it('bundles a matching V1.1 model pair and preprocessing contract', () => {
+  it('bundles a matching V2-Pro INT4 model pair and metadata', () => {
     const root = resolve(process.cwd(), 'public', 'im2typst')
     const json = name => JSON.parse(readFileSync(resolve(root, name), 'utf8'))
     const manifest = json('asset-manifest.json')
     const release = json('model/release-manifest.json')
     const config = json('model/config.json')
-    const preprocess = json('model/preprocessor_config.json')
-    const generation = json('model/generation_config.json')
+    const tokenizer = json('model/tokenizer_v2.json')
 
-    expect(release.version).toBe('v1.1')
+    expect(release.version).toBe('v2.0')
+    expect(manifest.model_variant).toBe('int4')
     expect(manifest.model_name).toBe(release.model_name)
     expect(manifest.source.source_model_sha256).toBe(release.source_model_sha256)
-    for (const graph of ['encoder', 'decoder']) {
-      expect(manifest.model[`${graph}.int8.onnx`]).toEqual(release.artifacts[`onnx/int8/${graph}.onnx`])
+    // Every file stays under Cloudflare's 25 MiB asset limit, and so under
+    // GitHub's 50 MB warning; the graphs are split into parts for that.
+    for (const [name, record] of Object.entries(manifest.model)) {
+      expect(record.bytes, `model/${name} byte length`).toBeLessThanOrEqual(25 * 1024 * 1024)
     }
-    expect(release.input.shape).toEqual([1, config.encoder.num_channels, 384, 384])
-    expect(config.encoder.num_channels).toBe(1)
-    expect(preprocess.requires_custom_preprocessing).toBe(true)
-    expect(preprocess.typlens_preprocessing).toEqual(release.preprocessing)
-    expect(generation.max_new_tokens).toBe(release.generation.max_new_tokens)
-    expect(generation.forced_eos_token_id).toBeNull()
+    for (const graph of ['encoder', 'decoder']) {
+      const { parts, ...record } = manifest.graphs[`${graph}.int4.onnx`]
+      expect(record).toEqual(release.artifacts[`onnx/int4/${graph}.onnx`])
+      const joined = Buffer.concat(parts.map((part) => readFileSync(resolve(root, 'model', part))))
+      expect(joined.byteLength, `${graph} parts byte length`).toBe(record.bytes)
+      expect(createHash('sha256').update(joined).digest('hex'), `${graph} parts SHA-256`).toBe(record.sha256)
+    }
+    expect(manifest.model['token-bytes.json']).toEqual(release.token_bytes)
+    expect(manifest.model['encoder_pos_grid.f32']).toEqual(release.encoder_pos_grid)
+    expect(manifest.model['encoder_pos_grid.f32'].bytes)
+      .toBe(config.encoder_pos_grid ** 2 * config.encoder_hidden_size * 4)
+    expect(release.architecture).toEqual(config)
+    expect(release.vocabulary_size).toBe(config.vocab_size)
+    expect(json('model/token-bytes.json')).toHaveLength(config.vocab_size)
+    expect(tokenizer.vocab_size).toBe(config.vocab_size)
+    expect(release.generation).toMatchObject({
+      bos_token_id: config.bos_token_id,
+      eos_token_id: config.eos_token_id,
+      max_new_tokens: 1024,
+      strategy: 'greedy',
+      forced_eos: false,
+    })
+    expect(config.max_position_embeddings).toBeGreaterThanOrEqual(release.generation.max_new_tokens)
 
     const sums = readFileSync(resolve(root, 'model/SHA256SUMS'), 'utf8').trim().split(/\r?\n/)
     expect(sums.length).toBe(Object.keys(manifest.model).length - 1)

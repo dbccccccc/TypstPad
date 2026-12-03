@@ -1,7 +1,0 @@
-{
-  "model_name": "TypLens V1.1",
-  "version": "v1.1",
-  "output_language": "typst",
-  "inference_conversion": "none",
-  "source_model_sha256": "d42cfd2da242a11ecdb1fe8727ee01e6896a116cd46f74357c4fdce90eebe788"
-}

@@ -1,15 +1,16 @@
 // Service Worker for TypstPad - Caches WASM and font files
-const CACHE_NAME = 'typstpad-v4-typlens-v1.1'
+const CACHE_NAME = 'typstpad-v5-typlens-v2.0'
 
 // Resources to cache (large files that benefit most from caching)
 const CACHE_PATTERNS = [
   /\.wasm$/,
   /\.mjs$/,
-  /\.onnx$/,
+  // TypLens graphs, stored as numbered parts
+  /\.onnx\.\d{3}$/,
   /\.otf$/,
   /\.ttf$/,
   /\.woff2?$/,
-  /\/im2typst\/model\/.*\.json$/,
+  /\/im2typst\/model\/.*\.(json|f32)$/,
 ]
 
 // Check if URL should be cached

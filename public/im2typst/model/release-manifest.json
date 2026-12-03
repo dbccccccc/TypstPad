@@ -1,36 +1,52 @@
 {
-  "schema_version": "typlens-weights-release-v1",
+  "schema_version": "typlens-weights-release-v2",
   "repository_name": "TypLens",
-  "model_name": "TypLens V1.1",
-  "version": "v1.1",
-  "release_date": "2026-09-24",
-  "license": "MIT",
-  "parameters": 29206656,
-  "source_model_sha256": "d42cfd2da242a11ecdb1fe8727ee01e6896a116cd46f74357c4fdce90eebe788",
-  "checkpoint_step": 33544,
-  "training_epochs": 8,
-  "training_examples": 268346,
-  "base_model": "breezedeus/pix2text-mfr-1.5",
-  "base_model_revision": "1cef9f0bdcd6a4c63df7de1311fb0894593340cc",
-  "initialization": "Upstream-derived native-vocabulary initializer; not the released V1 checkpoint. RGB patch kernels summed into one channel before training.",
+  "model_name": "TypLens V2-Pro",
+  "version": "v2.0",
+  "release_date": "2026-12-03",
+  "license": "MIT (project code & decoder) + Apache-2.0 (upstream Google SigLIP 2 vision encoder)",
+  "parameters": 121508096,
+  "source_model_sha256": "face81193461a777371eb7c942aee7e04ebc68ff0e2d0b0a0a03c04a9d6a7f6a",
+  "checkpoint_step": 22830,
+  "training_epochs": 3,
+  "training_examples": 974001,
+  "base_vision_model": "google/siglip2-base-patch16-naflex",
+  "initialization": "SigLIP 2 NaFlex RGB patch projection analytically summed into 1 luminance channel (max_err=5.07e-7); custom 8-layer RoPE/GQA/SwiGLU decoder initialized from scratch.",
   "output_language": "typst",
   "inference_conversion": "none",
-  "vocabulary_size": 1199,
-  "input": {
-    "name": "pixel_values",
-    "dtype": "float32",
-    "shape": [
-      1,
-      1,
-      384,
-      384
-    ]
+  "vocabulary_size": 4096,
+  "architecture": {
+    "encoder_type": "siglip2_naflex",
+    "encoder_pretrained_id": "/root/autodl-tmp/typlens-v2-phase2/init/siglip2_naflex_gray_init.safetensors",
+    "patch_size": 16,
+    "in_channels": 1,
+    "max_patches": 1024,
+    "encoder_hidden_size": 768,
+    "encoder_layers": 12,
+    "encoder_heads": 12,
+    "encoder_ffn_dim": 3072,
+    "encoder_pos_grid": 16,
+    "vocab_size": 4096,
+    "decoder_hidden_size": 512,
+    "decoder_layers": 8,
+    "decoder_heads": 8,
+    "decoder_kv_heads": 4,
+    "decoder_ffn_dim": 1536,
+    "max_position_embeddings": 2048,
+    "rope_theta": 10000.0,
+    "dropout": 0.05,
+    "rms_norm_eps": 1e-06,
+    "pad_token_id": 0,
+    "bos_token_id": 1,
+    "eos_token_id": 2
   },
   "preprocessing": {
-    "version": "native-content-box-gray-v2",
+    "version": "v2-gray-naflex-1024",
     "channels": 1,
-    "width": 384,
-    "height": 384,
+    "patch_size": 16,
+    "max_patches": 1024,
+    "max_grid_dim": 128,
+    "min_height": 48,
     "grayscale_weights": [
       77,
       150,
@@ -54,50 +70,62 @@
     "bos_token_id": 1,
     "eos_token_id": 2,
     "pad_token_id": 0,
-    "max_new_tokens": 1023,
+    "max_new_tokens": 1024,
     "strategy": "greedy",
     "forced_eos": false
   },
   "quantization": {
-    "algorithm": "onnxruntime.quantization.quantize_dynamic",
-    "weight_type": "QInt8",
-    "per_channel": true,
-    "op_types_to_quantize": [
-      "MatMul",
-      "Gemm"
-    ],
-    "extra_options": {
-      "MatMulConstBOnly": true
+    "int4": {
+      "algorithm": "MatMulNBitsQuantizer",
+      "bits": 4,
+      "block_size": 32,
+      "symmetric": true
+    },
+    "int8": {
+      "algorithm": "onnxruntime.quantization.quantize_dynamic",
+      "weight_type": "QInt8",
+      "per_channel": true
     }
   },
   "artifacts": {
     "model.safetensors": {
-      "bytes": 116870000,
-      "sha256": "d42cfd2da242a11ecdb1fe8727ee01e6896a116cd46f74357c4fdce90eebe788"
+      "bytes": 486064528,
+      "sha256": "face81193461a777371eb7c942aee7e04ebc68ff0e2d0b0a0a03c04a9d6a7f6a"
     },
-    "onnx/fp32/encoder.onnx": {
-      "bytes": 91338076,
-      "sha256": "acca3ad0660b30d8292b657e3164e54e66d75b594fc05d7d005cb94044579087"
+    "onnx/int4/encoder.onnx": {
+      "bytes": 55416961,
+      "sha256": "15705558e6c9d45793ac03b6783d5e47ebb5ee2b4e4eb7badd782a239a84f9d5"
     },
-    "onnx/fp32/decoder.onnx": {
-      "bytes": 25839275,
-      "sha256": "c974116f76b518aa9b7dcd7e310cdaf55054a889433a395a62e0df009daf6caf"
+    "onnx/int4/decoder.onnx": {
+      "bytes": 29523915,
+      "sha256": "10c220b2f8a41aaf9e75851adf5e31876643fd4904f03e27e050c18f30e04f3e"
     },
     "onnx/int8/encoder.onnx": {
-      "bytes": 24482005,
-      "sha256": "844a4aee1e22ca0a71d0a5b29c7d9fec00f976f7528a50af2ce1c141deb37ab1"
+      "bytes": 88855727,
+      "sha256": "6aac14a1adf441c336dd1a3deef01c882298fdd9c7842457b355abf7e2dbce33"
     },
     "onnx/int8/decoder.onnx": {
-      "bytes": 8638761,
-      "sha256": "9bf4bfd55786c45b7fe92221c0b752c70bb405d028f5e7d4f066814e839b70df"
+      "bytes": 41800443,
+      "sha256": "3f9061a63359edbe1797e69af888e5955244ac2aac4f4fafd87a2c036313b61a"
+    },
+    "onnx/fp32/encoder.onnx": {
+      "bytes": 351126464,
+      "sha256": "c61297f4b2c8ba2c2292ae87ad0fa432f4b40561757604fd45e1c4bcbbcdcfa3"
+    },
+    "onnx/fp32/decoder.onnx": {
+      "bytes": 135681242,
+      "sha256": "8049804f8610034107c84f885d58f3944c5aa55626bf2615170d96bbd242f23f"
     }
   },
   "artifact_paths_relative_to": "Hugging Face repository root",
   "token_bytes": {
-    "bytes": 50278,
-    "sha256": "56dda3b8c135390aef1c8e6ca86f5f3598576c4f4bc61184639a1abfb22c5a9d"
+    "bytes": 59683,
+    "sha256": "a2c71b8f62c1ab43d758b742c96f237ed2fc7b21eb1144e19a4253da08d440b5"
   },
-  "metadata_changes": "generation_config: max_new_tokens=1023, do_sample=false, num_beams=1, forced_eos_token_id=null; learned parameters and graphs unchanged.",
+  "encoder_pos_grid": {
+    "bytes": 786432,
+    "sha256": "708f23d04ae412d3378f86a18c9d7b43c8e8f0a74c6f91b647304a4b81dd6053"
+  },
   "training_code_included": false,
   "optimizer_state_included": false,
   "datasets_included": false,

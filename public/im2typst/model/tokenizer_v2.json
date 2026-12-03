@@ -1,0 +1,8 @@
+{
+  "version": "typlens-v2-byte-bpe",
+  "vocab_size": 4096,
+  "pad_token_id": 0,
+  "bos_token_id": 1,
+  "eos_token_id": 2,
+  "unk_token_id": 3
+}

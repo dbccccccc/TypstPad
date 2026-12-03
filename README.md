@@ -108,11 +108,11 @@ With Typlet, image exports are drawn from Typlet's layout and are experimental. 
 
 ## Image to Typst · experimental
 
-Choose **Image to Typst** in the input panel, then select, drop, or paste a PNG, JPEG, or WebP image. Use one tightly cropped printed formula; light and dark backgrounds are supported.
+Choose **Image to Typst** in the input panel, then select, drop, or paste a PNG, JPEG, or WebP image. Use one tightly cropped printed formula, which may span several lines; light and dark backgrounds are supported.
 
-Recognition runs in the browser without uploading the image. The first use downloads the bundled **TypLens V1.1 INT8** model and runtime; the model weights are approximately 33.1 MB. Images are converted to grayscale, normalized for background polarity, and cropped around formula content before recognition. Check the generated source and preview before choosing **Use in editor**, which replaces the current editor content. Handwriting and full-page documents are outside the intended input.
+Recognition runs in the browser without uploading the image. The first use downloads the bundled **TypLens V2-Pro INT4** model and runtime; the model weights are approximately 84.9 MB. Images are converted to grayscale, normalized for background polarity, and cropped around formula content, then divided into at most 1,024 patches of 16×16 pixels while keeping their aspect ratio. The model runs in a Web Worker, so the editor stays responsive during recognition. Check the generated source and preview before choosing **Use in editor**, which replaces the current editor content. Handwriting and full-page documents are outside the intended input.
 
-The model produces native Typst directly. Incomplete generation and invalid tokens are blocked from insertion. For model details and attribution, see the [model card](public/im2typst/model/MODEL_CARD.md), [inference contract](public/im2typst/model/INFERENCE.md), and [third-party notices](public/im2typst/THIRD_PARTY_NOTICES.md).
+The model produces native Typst directly. Incomplete generation and invalid tokens are blocked from insertion. As in the upstream browser example, a comma inside `chevron.l … chevron.r` that would split the arguments of `frac` is rewritten as `comma` before the result is shown. For model details and attribution, see the [model card](public/im2typst/model/MODEL_CARD.md), [inference contract](public/im2typst/model/INFERENCE.md), and [third-party notices](public/im2typst/THIRD_PARTY_NOTICES.md).
 
 ## Local development
 
@@ -267,4 +267,4 @@ TypstPad source is available under the [MIT license](LICENSE). Third-party libra
 - [Radix UI](https://www.radix-ui.com/) and [Tailwind CSS](https://tailwindcss.com/) — interface foundations.
 - [latexlive.com](https://www.latexlive.com/) — inspiration for parts of the original interface.
 
-Model ancestry and training-data attribution, including Pix2Text, TrOCR, IBEM, and UniMER, are recorded in the bundled [model notice](public/im2typst/model/NOTICE.md). Preserve the [third-party notices](public/im2typst/THIRD_PARTY_NOTICES.md) when redistributing the model assets.
+Model ancestry and training-data attribution, including SigLIP 2 and the OleehyO/latex-formulas and linxy/LaTeX_OCR datasets, are recorded in the bundled [model notice](public/im2typst/model/NOTICE.md). Preserve the [third-party notices](public/im2typst/THIRD_PARTY_NOTICES.md) when redistributing the model assets.

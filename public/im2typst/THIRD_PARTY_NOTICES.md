@@ -1,33 +1,38 @@
 # Third-party notices
 
-## TypLens V1.1 (compact INT8)
+## TypLens V2-Pro (INT4)
 
-TypstPad redistributes only the INT8 encoder and decoder from
-[TypLens V1.1](https://github.com/dbccccccc/TypLens), plus its model metadata and
-tokenizer. The weights are pinned to Hugging Face revision
-`f98216362a14a3b218f228ed7c007d31825d0ab1` of
-[dbcccc/TypLens](https://huggingface.co/dbcccc/TypLens).
-The model card and project license are from GitHub revision
-`3d19c7d09c60c22913494efa0e803f2967ae14e6`. The model card's browser example
-link is made absolute for this bundle. The TypeScript grayscale/content-box
-preprocessor follows that revision's MIT-licensed browser implementation and
-the bundled inference contract.
+TypstPad redistributes only the INT4 encoder and decoder from
+[TypLens V2-Pro](https://github.com/dbccccccc/TypLens), plus the encoder's base
+position-embedding grid, the model metadata, and the token table. The weights
+and metadata, including the model card and license, are pinned to Hugging Face
+revision `622a92b484fdf5e9794eb612fd1c96f4a68b26a4` of
+[dbcccc/TypLens](https://huggingface.co/dbcccc/TypLens). The model card and
+inference contract link to the browser example at GitHub revision
+`bfbde7382017903d067ebf9318db4a2d57937a3a` (release `TypLens-V2`); those links
+are made absolute for this bundle. The TypeScript preprocessor,
+position-embedding interpolation, and formula repair follow that revision's
+MIT-licensed browser implementation and the bundled inference contract.
 
-The project contributions are MIT licensed. TypLens is a fine-tuned derivative
-of Pix2Text-MFR-1.5 and retains the Pix2Text and Microsoft TrOCR MIT notices.
-Keep [model/LICENSE](model/LICENSE), [model/NOTICE.md](model/NOTICE.md), and
-the [Pix2Text](model/licenses/PIX2TEXT-MIT.txt) and
-[TrOCR](model/licenses/TROCR-MIT.txt) notices with redistributed weights.
-The model notice also records IBEM and UniMER training-data attribution and
-limitations. No dataset images or training source are bundled.
+The project contributions are MIT licensed. The TypLens V2-Pro vision encoder is
+a fine-tuned derivative of Google SigLIP 2 (`google/siglip2-base-patch16-naflex`),
+which is licensed under the Apache License 2.0. Keep
+[model/LICENSE](model/LICENSE), [model/NOTICE.md](model/NOTICE.md), and the
+[SigLIP 2 license](model/licenses/SIGLIP2-APACHE-2.0.txt) with redistributed
+weights. The model notice also records the changes made to the encoder and the
+training-data attribution. No dataset images or training source are bundled.
 
 The upstream [model card](model/MODEL_CARD.md) and
-[release manifest](model/release-manifest.json) describe both upstream variants
-for provenance; TypstPad ships and loads only INT8 (33,120,766 bytes of weights).
-The original ONNX files are named `onnx/int8/encoder.onnx` and
-`onnx/int8/decoder.onnx`; this bundle names them `encoder.int8.onnx` and
-`decoder.int8.onnx`. [asset-manifest.json](asset-manifest.json) inventories the
-local files, and [model/SHA256SUMS](model/SHA256SUMS) lists their checksums.
+[release manifest](model/release-manifest.json) describe the FP32, INT8, and INT4
+variants for provenance; TypstPad ships and loads only INT4 (84,940,876 bytes of
+weights). The original ONNX files are named `onnx/int4/encoder.onnx` and
+`onnx/int4/decoder.onnx`. This bundle stores their bytes unchanged as numbered
+parts of at most 25 MiB, `encoder.int4.onnx.001` to `.003` and
+`decoder.int4.onnx.001` to `.002`, which TypstPad joins after download and
+checks against the upstream SHA-256 of each graph.
+[asset-manifest.json](asset-manifest.json) inventories the local files and lists
+each graph's parts, and [model/SHA256SUMS](model/SHA256SUMS) lists the files'
+checksums.
 
 ## Pillow resampling
 

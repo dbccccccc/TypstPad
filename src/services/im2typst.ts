@@ -1,7 +1,26 @@
 import { sha256Hex } from '../utils/sha256'
-import { prepareTypLensPixels, TYPLENS_PREPROCESSING } from './typlens-preprocess'
+import type {
+  WorkerCall,
+  WorkerProgress,
+  WorkerReply,
+  WorkerResponse,
+} from './im2typst-worker-protocol'
+import { repairTypstFormula } from './typst-formula-repair'
+import {
+  interpolatePositionGrid,
+  prepareTypLensPatches,
+  TYPLENS_PREPROCESSING,
+  type TypLensPatches,
+} from './typlens-preprocess'
 
-const MODEL_RELEASE = 'typlens-v1.1-int8-f98216362a14'
+const MODEL_RELEASE = 'typlens-v2.0-int4-622a92b484fd'
+const MODEL_NAME = 'TypLens V2-Pro INT4'
+// Keys of asset-manifest.json's graphs, which list each graph's parts.
+const ENCODER_GRAPH = 'encoder.int4.onnx'
+const DECODER_GRAPH = 'decoder.int4.onnx'
+const POSITION_GRID_FILE = 'encoder_pos_grid.f32'
+// Token IDs 0 to 4 are reserved (pad, BOS, EOS, unknown and one spare) and have no text.
+const FIRST_CONTENT_TOKEN_ID = 5
 const MAX_FILE_BYTES = 20 * 1_000_000
 const MAX_IMAGE_PIXELS = 50_000_000
 const SUPPORTED_IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp'])
@@ -50,100 +69,78 @@ interface ArtifactRecord {
   sha256: string
 }
 
+/** An ONNX graph, stored as numbered parts that are each listed in model. */
+interface GraphRecord extends ArtifactRecord {
+  parts: string[]
+}
+
 interface AssetManifest {
   release: string
   model_variant: string
   model: Record<string, ArtifactRecord>
+  graphs: Record<string, GraphRecord>
 }
 
 interface ModelConfig {
-  decoder: {
-    d_model: number
-    decoder_attention_heads: number
-    decoder_layers: number
-    max_position_embeddings: number
-    vocab_size: number
-  }
-  encoder: { image_size: number; num_channels: number }
-  decoder_start_token_id: number
+  bos_token_id: number
+  decoder_heads: number
+  decoder_hidden_size: number
+  decoder_kv_heads: number
+  decoder_layers: number
+  encoder_hidden_size: number
+  encoder_pos_grid: number
   eos_token_id: number
+  in_channels: number
+  max_patches: number
+  max_position_embeddings: number
+  pad_token_id: number
+  patch_size: number
   vocab_size: number
 }
 
 interface GenerationConfig {
-  decoder_start_token_id: number
-  do_sample: boolean
+  bos_token_id: number
   eos_token_id: number
-  forced_eos_token_id: number | null
+  forced_eos: boolean
   max_new_tokens: number
-  num_beams: number
+  pad_token_id: number
+  strategy: string
 }
 
-interface PreprocessorConfig {
-  do_center_crop: boolean
-  do_normalize: boolean
-  do_rescale: boolean
-  do_resize: boolean
-  image_mean: number[]
-  image_std: number[]
-  resample: number
-  rescale_factor: number
-  requires_custom_preprocessing: boolean
-  size: { height: number; width: number }
-  typlens_preprocessing: Record<string, unknown>
+interface ReleaseManifest {
+  generation: GenerationConfig
+  parameters: number
+  preprocessing: Record<string, unknown>
+  version: string
+  vocabulary_size: number
 }
 
 type TokenBytes = (number[] | null)[]
 
-interface OrtTensor {
-  data: Float32Array
-  dispose: () => void
-}
-
-interface OrtSession {
-  run: (feeds: Record<string, OrtTensor>) => Promise<Record<string, OrtTensor>>
-  release: () => Promise<void>
-}
-
-interface OrtApi {
-  env: {
-    logLevel: string
-    wasm: {
-      numThreads: number
-      proxy: boolean
-      wasmPaths: { mjs: string; wasm: string }
-    }
-  }
-  InferenceSession: {
-    create: (
-      model: Uint8Array,
-      options: { executionProviders: string[]; graphOptimizationLevel: string }
-    ) => Promise<OrtSession>
-  }
-  Tensor: new (
-    type: string,
-    data: Float32Array | BigInt64Array,
-    dimensions: number[]
-  ) => OrtTensor
-}
-
+/** The metadata the main thread needs; the ONNX sessions live in the worker. */
 interface LoadedRecognizer {
   config: ModelConfig
-  decoder: OrtSession
-  encoder: OrtSession
   generation: GenerationConfig
   info: RecognizerInfo
-  ort: OrtApi
+  positionGrid: Float32Array
   tokenBytes: TokenBytes
+}
+
+interface PendingCall {
+  onProgress: (progress: WorkerProgress) => void
+  reject: (error: Error) => void
+  resolve: (reply: WorkerReply) => void
 }
 
 type ProgressListener = (progress: RecognizerProgress) => void
 
 const progressListeners = new Set<ProgressListener>()
+const pendingCalls = new Map<number, PendingCall>()
 let latestProgress: RecognizerProgress | null = null
 let recognizerPromise: Promise<LoadedRecognizer> | null = null
-let runtimeScriptPromise: Promise<void> | null = null
 let recognitionRunning = false
+let worker: Worker | null = null
+let nextCallId = 1
 
 function emitProgress(progress: RecognizerProgress): void {
   latestProgress = progress
@@ -163,32 +160,65 @@ function assetUrl(relativePath: string): string {
   return url.href
 }
 
-async function ensureOnnxRuntime(): Promise<OrtApi> {
-  const existing = (globalThis as typeof globalThis & { ort?: OrtApi }).ort
-  if (existing) return existing
+/** Ends the worker and fails its calls. The next recognition loads the model again. */
+function stopWorker(error: Error): void {
+  worker?.terminate()
+  worker = null
+  recognizerPromise = null
+  for (const pending of pendingCalls.values()) pending.reject(error)
+  pendingCalls.clear()
+}
 
-  if (!runtimeScriptPromise) {
-    runtimeScriptPromise = new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script')
-      script.src = assetUrl('ort/ort.wasm.min.js')
-      script.async = true
-      script.dataset.typstpadIm2typstRuntime = MODEL_RELEASE
-      script.onload = () => resolve()
-      script.onerror = () => {
-        script.remove()
-        reject(new Error('The local ONNX runtime could not be loaded.'))
-      }
-      document.head.append(script)
-    }).catch((error) => {
-      runtimeScriptPromise = null
-      throw error
-    })
+function startWorker(): Worker {
+  // A classic worker, so that it can load the bundled ONNX Runtime script.
+  const created = new Worker(new URL('./im2typst.worker.ts', import.meta.url), {
+    name: 'typlens',
+    type: 'classic',
+  })
+  created.onmessage = ({ data }: MessageEvent<WorkerResponse>) => {
+    const pending = pendingCalls.get(data.id)
+    if (!pending) return
+    if (data.type === 'progress') {
+      pending.onProgress(data)
+      return
+    }
+    pendingCalls.delete(data.id)
+    if (data.type === 'error') pending.reject(new Error(data.message))
+    else pending.resolve(data)
   }
+  created.onerror = (event) => {
+    stopWorker(new Error(event.message || 'The image recognition worker stopped unexpectedly.'))
+  }
+  created.onmessageerror = () => {
+    stopWorker(new Error('The image recognition worker sent a message that could not be read.'))
+  }
+  return created
+}
 
-  await runtimeScriptPromise
-  const loaded = (globalThis as typeof globalThis & { ort?: OrtApi }).ort
-  if (!loaded) throw new Error('The ONNX runtime loaded without exposing its browser API.')
-  return loaded
+function callWorker(
+  call: WorkerCall,
+  transfer: Transferable[] = [],
+  onProgress: (progress: WorkerProgress) => void = () => {}
+): Promise<WorkerReply> {
+  worker ??= startWorker()
+  const target = worker
+  const id = nextCallId++
+  return new Promise((resolve, reject) => {
+    pendingCalls.set(id, { onProgress, reject, resolve })
+    try {
+      target.postMessage({ ...call, id }, transfer)
+    } catch (error) {
+      pendingCalls.delete(id)
+      reject(error instanceof Error ? error : new Error(String(error)))
+    }
+  })
+}
+
+/** Returns a buffer holding exactly these bytes, which can be transferred to the worker. */
+function ownBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+    ? bytes.buffer as ArrayBuffer
+    : bytes.slice().buffer
 }
 
 async function fetchAsset(relativePath: string): Promise<Response> {
@@ -210,147 +240,187 @@ async function verifyArtifact(bytes: Uint8Array, name: string, expected?: Artifa
   if (hash !== expected.sha256) throw new Error(`${name} failed SHA-256 verification.`)
 }
 
-async function fetchMetadata<T>(name: string, manifest: AssetManifest): Promise<T> {
+async function fetchVerified(name: string, manifest: AssetManifest): Promise<Uint8Array> {
   const bytes = new Uint8Array(await (await fetchAsset(`model/${name}`)).arrayBuffer())
   await verifyArtifact(bytes, name, manifest.model[name])
-  return JSON.parse(new TextDecoder().decode(bytes)) as T
+  return bytes
 }
 
-async function fetchWeights(
+async function fetchMetadata<T>(name: string, manifest: AssetManifest): Promise<T> {
+  return JSON.parse(new TextDecoder().decode(await fetchVerified(name, manifest))) as T
+}
+
+/**
+ * Downloads a graph's parts in order and joins them. The bundle splits each
+ * graph into parts of at most 25 MiB, the Cloudflare static asset limit; the
+ * caller verifies the joined bytes against the graph's SHA-256.
+ */
+async function fetchGraph(
   name: string,
   stage: RecognizerStage,
   startPercent: number,
   endPercent: number,
   manifest: AssetManifest
 ): Promise<Uint8Array> {
-  emitProgress({ stage, percent: startPercent })
-  const response = await fetchAsset(`model/${name}`)
-  const total = manifest.model[name]?.bytes ?? 0
-  if (!response.body || !total) return new Uint8Array(await response.arrayBuffer())
-
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let loaded = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    chunks.push(value)
-    loaded += value.byteLength
-    emitProgress({
-      stage,
-      percent: startPercent + Math.round((endPercent - startPercent) * Math.min(loaded / total, 1)),
-    })
+  const graph = manifest.graphs?.[name]
+  const parts: string[] = graph && Array.isArray(graph.parts) ? graph.parts : []
+  const partSizes = parts.map((part) => manifest.model[part]?.bytes ?? NaN)
+  if (
+    !graph || !Number.isInteger(graph.bytes) || !parts.length ||
+    !partSizes.every((size) => Number.isInteger(size) && size > 0) ||
+    partSizes.reduce((sum, size) => sum + size, 0) !== graph.bytes
+  ) {
+    throw new Error(`The model manifest has no valid part list for ${name}.`)
   }
-  const bytes = new Uint8Array(loaded)
-  let offset = 0
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset)
-    offset += chunk.byteLength
+
+  emitProgress({ stage, percent: startPercent })
+  const bytes = new Uint8Array(graph.bytes)
+  let loaded = 0
+  for (const [index, part] of parts.entries()) {
+    const end = loaded + partSizes[index]
+    for await (const chunk of readChunks(await fetchAsset(`model/${part}`))) {
+      if (loaded + chunk.byteLength > end) {
+        throw new Error(`${part} is larger than the ${partSizes[index]} bytes the manifest lists.`)
+      }
+      bytes.set(chunk, loaded)
+      loaded += chunk.byteLength
+      emitProgress({
+        stage,
+        percent: startPercent + Math.round((endPercent - startPercent) * loaded / graph.bytes),
+      })
+    }
+    if (loaded !== end) throw new Error(`${part} is smaller than the ${partSizes[index]} bytes the manifest lists.`)
   }
   return bytes
 }
 
+/** Yields a response body as it arrives, and cancels the download if the caller stops early. */
+async function* readChunks(response: Response): AsyncGenerator<Uint8Array> {
+  if (!response.body) {
+    yield new Uint8Array(await response.arrayBuffer())
+    return
+  }
+  const reader = response.body.getReader()
+  let done = false
+  try {
+    while (!done) {
+      const result = await reader.read()
+      done = result.done
+      if (result.value) yield result.value
+    }
+  } finally {
+    if (!done) await reader.cancel()
+  }
+}
+
+function matchesPreprocessing(actual: Record<string, unknown> | undefined): boolean {
+  const expected = Object.entries(TYPLENS_PREPROCESSING)
+  return !!actual && Object.keys(actual).length === expected.length &&
+    expected.every(([key, value]) => {
+      const candidate = actual[key]
+      return Array.isArray(value)
+        ? Array.isArray(candidate) && candidate.length === value.length &&
+          candidate.every((item, index) => item === value[index])
+        : candidate === value
+    })
+}
+
 function validateMetadata(
   config: ModelConfig,
-  generation: GenerationConfig,
-  preprocess: PreprocessorConfig,
-  tokenBytes: TokenBytes
+  release: ReleaseManifest,
+  tokenBytes: TokenBytes,
+  positionGrid: Float32Array
 ): void {
+  const { generation } = release
   if (
-    config.encoder.image_size !== 384 || config.encoder.num_channels !== 1 ||
-    config.decoder.d_model !== 256 || config.decoder.decoder_attention_heads !== 8 ||
-    config.decoder.decoder_layers !== 6 || config.decoder.vocab_size !== 1199 ||
-    config.vocab_size !== 1199 || config.decoder_start_token_id !== 1 || config.eos_token_id !== 2 ||
-    generation.decoder_start_token_id !== 1 || generation.eos_token_id !== 2 ||
-    generation.max_new_tokens !== 1023 || config.decoder.max_position_embeddings < 1024 ||
-    generation.do_sample !== false || generation.num_beams !== 1 ||
-    generation.forced_eos_token_id !== null ||
-    preprocess.size.height !== 384 || preprocess.size.width !== 384 ||
-    preprocess.do_center_crop !== false || !preprocess.do_normalize ||
-    !preprocess.do_rescale || !preprocess.do_resize || preprocess.resample !== 3 ||
-    preprocess.rescale_factor !== 1 / 255 ||
-    preprocess.image_mean.length !== 1 || preprocess.image_mean[0] !== 0.5 ||
-    preprocess.image_std.length !== 1 || preprocess.image_std[0] !== 0.5 ||
-    preprocess.requires_custom_preprocessing !== true ||
-    !Object.entries(TYPLENS_PREPROCESSING).every(([key, expected]) => {
-      const actual = preprocess.typlens_preprocessing?.[key]
-      return Array.isArray(expected)
-        ? Array.isArray(actual) && actual.length === expected.length &&
-          actual.every((value, index) => value === expected[index])
-        : actual === expected
-    }) ||
-    !Array.isArray(tokenBytes) || tokenBytes.length !== 1199 ||
-    tokenBytes.some((bytes, index) => index < 5
+    config.patch_size !== TYPLENS_PREPROCESSING.patch_size ||
+    config.in_channels !== TYPLENS_PREPROCESSING.channels ||
+    config.max_patches !== TYPLENS_PREPROCESSING.max_patches ||
+    config.encoder_hidden_size !== 768 || config.encoder_pos_grid !== 16 ||
+    config.decoder_hidden_size !== 512 || config.decoder_heads !== 8 ||
+    config.decoder_kv_heads !== 4 || config.decoder_layers !== 8 ||
+    config.vocab_size !== 4096 || release.vocabulary_size !== 4096 ||
+    config.pad_token_id !== 0 || config.bos_token_id !== 1 || config.eos_token_id !== 2 ||
+    release.version !== 'v2.0' || !matchesPreprocessing(release.preprocessing) ||
+    generation?.pad_token_id !== 0 || generation.bos_token_id !== 1 || generation.eos_token_id !== 2 ||
+    generation.max_new_tokens !== 1024 || generation.strategy !== 'greedy' ||
+    generation.forced_eos !== false || config.max_position_embeddings < generation.max_new_tokens ||
+    positionGrid.length !== config.encoder_pos_grid ** 2 * config.encoder_hidden_size ||
+    !positionGrid.every(Number.isFinite) ||
+    !Array.isArray(tokenBytes) || tokenBytes.length !== config.vocab_size ||
+    tokenBytes.some((bytes, index) => index < FIRST_CONTENT_TOKEN_ID
       ? bytes !== null
       : !Array.isArray(bytes) || !bytes.length || bytes.some((byte) =>
           !Number.isInteger(byte) || byte < 0 || byte > 255))
   ) {
-    throw new Error('The bundled metadata does not match the TypLens V1.1 inference contract.')
+    throw new Error('The bundled metadata does not match the TypLens V2-Pro inference contract.')
   }
 }
 
 async function loadRecognizer(): Promise<LoadedRecognizer> {
   emitProgress({ stage: 'loadingRuntime', percent: 3 })
-  const ort = await ensureOnnxRuntime()
-  ort.env.wasm.numThreads = globalThis.crossOriginIsolated
-    ? Math.min(4, navigator.hardwareConcurrency || 1)
-    : 1
-  ort.env.wasm.proxy = false
-  ort.env.wasm.wasmPaths = {
-    mjs: assetUrl('ort/ort-wasm-simd-threaded.mjs'),
-    wasm: assetUrl('ort/ort-wasm-simd-threaded.wasm'),
-  }
-  ort.env.logLevel = 'warning'
+  await callWorker({
+    type: 'loadRuntime',
+    runtime: {
+      script: assetUrl('ort/ort.wasm.min.js'),
+      mjs: assetUrl('ort/ort-wasm-simd-threaded.mjs'),
+      wasm: assetUrl('ort/ort-wasm-simd-threaded.wasm'),
+    },
+  })
 
   emitProgress({ stage: 'loadingMetadata', percent: 8 })
   const manifest = await (await fetchAsset('asset-manifest.json')).json() as AssetManifest
-  if (manifest.release !== MODEL_RELEASE || manifest.model_variant !== 'int8') {
-    throw new Error('TypstPad requires the bundled TypLens V1.1 INT8 release.')
+  if (manifest.release !== MODEL_RELEASE || manifest.model_variant !== 'int4') {
+    throw new Error(`TypstPad requires the bundled ${MODEL_NAME} release.`)
   }
-  const [config, generation, preprocess, tokenBytes] = await Promise.all([
+  const [config, release, tokenBytes, positionBytes] = await Promise.all([
     fetchMetadata<ModelConfig>('config.json', manifest),
-    fetchMetadata<GenerationConfig>('generation_config.json', manifest),
-    fetchMetadata<PreprocessorConfig>('preprocessor_config.json', manifest),
+    fetchMetadata<ReleaseManifest>('release-manifest.json', manifest),
     fetchMetadata<TokenBytes>('token-bytes.json', manifest),
+    fetchVerified(POSITION_GRID_FILE, manifest),
   ])
-  validateMetadata(config, generation, preprocess, tokenBytes)
+  const positionGrid = new Float32Array(
+    positionBytes.buffer, positionBytes.byteOffset, positionBytes.byteLength / 4
+  )
+  validateMetadata(config, release, tokenBytes, positionGrid)
 
-  const encoderBytes = await fetchWeights('encoder.int8.onnx', 'downloadingEncoder', 10, 45, manifest)
-  const decoderBytes = await fetchWeights('decoder.int8.onnx', 'downloadingDecoder', 45, 62, manifest)
+  // Split the download progress between the graphs by size.
+  const encoderSize = manifest.graphs?.[ENCODER_GRAPH]?.bytes ?? 0
+  const decoderSize = manifest.graphs?.[DECODER_GRAPH]?.bytes ?? 0
+  const split = 10 + Math.round(52 * encoderSize / Math.max(1, encoderSize + decoderSize))
+  const encoderBytes = await fetchGraph(ENCODER_GRAPH, 'downloadingEncoder', 10, split, manifest)
+  const decoderBytes = await fetchGraph(DECODER_GRAPH, 'downloadingDecoder', split, 62, manifest)
   emitProgress({ stage: 'verifyingModel', percent: 66 })
   await Promise.all([
-    verifyArtifact(encoderBytes, 'encoder.int8.onnx', manifest.model['encoder.int8.onnx']),
-    verifyArtifact(decoderBytes, 'decoder.int8.onnx', manifest.model['decoder.int8.onnx']),
+    verifyArtifact(encoderBytes, ENCODER_GRAPH, manifest.graphs[ENCODER_GRAPH]),
+    verifyArtifact(decoderBytes, DECODER_GRAPH, manifest.graphs[DECODER_GRAPH]),
   ])
 
-  const options = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }
   emitProgress({ stage: 'initializingModel', percent: 72 })
-  const encoder = await ort.InferenceSession.create(encoderBytes, options)
-  let decoder: OrtSession
-  try {
-    emitProgress({ stage: 'initializingModel', percent: 88 })
-    decoder = await ort.InferenceSession.create(decoderBytes, options)
-  } catch (error) {
-    await encoder.release()
-    throw error
-  }
+  const encoder = ownBuffer(encoderBytes)
+  const decoder = ownBuffer(decoderBytes)
+  await callWorker({ type: 'createSessions', encoder, decoder }, [encoder, decoder], (progress) => {
+    if (progress.step === 'encoderReady') emitProgress({ stage: 'initializingModel', percent: 88 })
+  })
 
   emitProgress({ stage: 'ready', percent: 100 })
   return {
-    config, decoder, encoder, generation, ort, tokenBytes,
+    config, positionGrid, tokenBytes,
+    generation: release.generation,
     info: {
-      modelBytes: manifest.model['encoder.int8.onnx'].bytes + manifest.model['decoder.int8.onnx'].bytes,
-      modelName: 'TypLens V1.1 INT8',
-      parameters: 29_206_656,
+      modelBytes: encoderSize + decoderSize,
+      modelName: MODEL_NAME,
+      parameters: release.parameters,
     },
   }
 }
 
 function getRecognizer(): Promise<LoadedRecognizer> {
   if (!recognizerPromise) {
-    recognizerPromise = loadRecognizer().catch((error) => {
-      recognizerPromise = null
-      throw error
+    recognizerPromise = loadRecognizer().catch((error: unknown) => {
+      const failure = error instanceof Error ? error : new Error(String(error))
+      stopWorker(failure)
+      throw failure
     })
   }
   return recognizerPromise
@@ -368,7 +438,7 @@ export function validateFormulaImage(blob: Blob): void {
   }
 }
 
-async function preprocessImage(blob: Blob, size: number): Promise<Float32Array> {
+async function preprocessImage(blob: Blob): Promise<TypLensPatches> {
   const image = await createImageBitmap(blob, {
     colorSpaceConversion: 'none',
     premultiplyAlpha: 'none',
@@ -384,128 +454,90 @@ async function preprocessImage(blob: Blob, size: number): Promise<Float32Array> 
     const context = canvas.getContext('2d', { willReadFrequently: true })
     if (!context) throw new Error('This browser does not provide a 2D canvas context.')
     context.drawImage(image, 0, 0)
-    return prepareTypLensPixels(context.getImageData(0, 0, width, height), size)
+    return prepareTypLensPatches(context.getImageData(0, 0, width, height))
   } finally {
     image.close()
   }
 }
 
-function safeDispose(tensor: OrtTensor | undefined): void {
-  try {
-    tensor?.dispose()
-  } catch {
-    // A failed run may already have released its tensors.
-  }
-}
+async function runRecognition(model: LoadedRecognizer, input: TypLensPatches): Promise<RecognitionResult> {
+  const { config, generation, positionGrid, tokenBytes } = model
+  const totalStarted = performance.now()
+  emitProgress({ stage: 'encoding', percent: 8 })
 
-async function runRecognition(model: LoadedRecognizer, pixels: Float32Array): Promise<RecognitionResult> {
-  const { config, decoder, encoder, generation, ort, tokenBytes } = model
-  const size = config.encoder.image_size
-  const image = new ort.Tensor('float32', pixels, [1, config.encoder.num_channels, size, size])
-  const cacheShape = [config.decoder.decoder_layers, 1, config.decoder.decoder_attention_heads, 0,
-    config.decoder.d_model / config.decoder.decoder_attention_heads]
-  let selfKeys: OrtTensor | undefined
-  let selfValues: OrtTensor | undefined
-  let encoded: Record<string, OrtTensor> | undefined
+  let reply: WorkerReply
+  try {
+    reply = await callWorker({
+      type: 'recognize',
+      input: {
+        bosTokenId: generation.bos_token_id,
+        cacheShape: [config.decoder_layers, 1, config.decoder_kv_heads, 0,
+          config.decoder_hidden_size / config.decoder_heads],
+        eosTokenId: generation.eos_token_id,
+        firstContentTokenId: FIRST_CONTENT_TOKEN_ID,
+        hiddenSize: config.encoder_hidden_size,
+        maxNewTokens: generation.max_new_tokens,
+        patchArea: config.patch_size ** 2,
+        patchCount: input.gridH * input.gridW,
+        patches: input.patches,
+        positions: interpolatePositionGrid(
+          positionGrid, config.encoder_pos_grid, config.encoder_hidden_size, input.gridH, input.gridW
+        ),
+        vocabSize: config.vocab_size,
+      },
+    }, [], (progress) => {
+      if (progress.step !== 'token') return
+      emitProgress({
+        stage: 'decoding',
+        percent: Math.min(12 + Math.round((progress.tokenCount / generation.max_new_tokens) * 88), 99),
+        tokenCount: progress.tokenCount,
+      })
+    })
+  } catch (error) {
+    // A runtime failure can leave the WebAssembly instance unusable, so start
+    // the next recognition from a new worker.
+    const failure = error instanceof Error ? error : new Error(String(error))
+    stopWorker(failure)
+    throw failure
+  }
+  if (reply.type !== 'recognized') throw new Error('The image recognition worker sent an unexpected reply.')
+
+  const { decoderMilliseconds, encoderMilliseconds, logProbability, tokens } = reply.result
   const bytes: number[] = []
   let tokenCount = 0
-  let scoredTokens = 0
-  let logProbability = 0
   let eosReached = false
   let safetyIssue: RecognitionSafetyIssue | null = null
-  const totalStarted = performance.now()
+  for (const token of tokens) {
+    if (token === generation.eos_token_id) {
+      eosReached = true
+      break
+    }
+    const content = tokenBytes[token]
+    if (token < FIRST_CONTENT_TOKEN_ID || !content) {
+      safetyIssue = 'reserved-token'
+      break
+    }
+    bytes.push(...content)
+    tokenCount += 1
+  }
 
+  let text = ''
   try {
-    emitProgress({ stage: 'encoding', percent: 8 })
-    const encoderStarted = performance.now()
-    encoded = await encoder.run({ pixel_values: image })
-    const encoderMilliseconds = performance.now() - encoderStarted
-    selfKeys = new ort.Tensor('float32', new Float32Array(0), cacheShape)
-    selfValues = new ort.Tensor('float32', new Float32Array(0), cacheShape)
-    let current = generation.decoder_start_token_id
-    const decoderStarted = performance.now()
+    text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes))
+  } catch {
+    safetyIssue ??= 'invalid-utf8'
+  }
+  if (!eosReached) safetyIssue ??= 'missing-eos'
+  if (!text.trim()) safetyIssue ??= 'empty-output'
+  else text = repairTypstFormula(text).text
 
-    for (let position = 0; position < generation.max_new_tokens; position += 1) {
-      const token = new ort.Tensor('int64', BigInt64Array.from([BigInt(current)]), [1, 1])
-      let result: Record<string, OrtTensor>
-      try {
-        result = await decoder.run({
-          token_ids: token,
-          self_keys: selfKeys,
-          self_values: selfValues,
-          cross_keys: encoded.cross_keys,
-          cross_values: encoded.cross_values,
-        })
-      } finally {
-        safeDispose(token)
-      }
-      const previousKeys = selfKeys
-      const previousValues = selfValues
-      selfKeys = result.self_keys_out
-      selfValues = result.self_values_out
-      safeDispose(previousKeys)
-      safeDispose(previousValues)
-      try {
-        const logits = result.logits.data
-        if (logits.length !== config.vocab_size || !logits.every(Number.isFinite)) {
-          throw new Error('TypLens returned invalid token scores.')
-        }
-        current = 0
-        for (let index = 1; index < logits.length; index += 1) {
-          if (logits[index] > logits[current]) current = index
-        }
-        let denominator = 0
-        for (const value of logits) denominator += Math.exp(value - logits[current])
-        logProbability -= Math.log(denominator)
-        scoredTokens += 1
-      } finally {
-        safeDispose(result.logits)
-      }
-
-      if (current === generation.eos_token_id) {
-        eosReached = true
-        break
-      }
-      const content = tokenBytes[current]
-      if (current < 5 || !content) {
-        safetyIssue = 'reserved-token'
-        break
-      }
-      bytes.push(...content)
-      tokenCount += 1
-      if (tokenCount === 1 || tokenCount % 4 === 0) {
-        emitProgress({
-          stage: 'decoding',
-          percent: Math.min(12 + Math.round((tokenCount / generation.max_new_tokens) * 88), 99),
-          tokenCount,
-        })
-      }
-      if (tokenCount % 8 === 0) await new Promise((resolve) => globalThis.setTimeout(resolve, 0))
-    }
-
-    const decoderMilliseconds = performance.now() - decoderStarted
-    let text = ''
-    try {
-      text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Uint8Array.from(bytes))
-    } catch {
-      safetyIssue ??= 'invalid-utf8'
-    }
-    if (!eosReached) safetyIssue ??= 'missing-eos'
-    if (!text.trim()) safetyIssue ??= 'empty-output'
-
-    return {
-      accepted: safetyIssue === null,
-      decoderMilliseconds, encoderMilliseconds,
-      inputHeight: size, inputWidth: size,
-      safetyIssue, text, tokenCount,
-      tokenScore: scoredTokens ? Math.exp(logProbability / scoredTokens) : 0,
-      totalMilliseconds: performance.now() - totalStarted,
-    }
-  } finally {
-    safeDispose(image)
-    safeDispose(selfKeys)
-    safeDispose(selfValues)
-    if (encoded) Object.values(encoded).forEach(safeDispose)
+  return {
+    accepted: safetyIssue === null,
+    decoderMilliseconds, encoderMilliseconds,
+    inputHeight: input.gridH * config.patch_size, inputWidth: input.gridW * config.patch_size,
+    safetyIssue, text, tokenCount,
+    tokenScore: tokens.length ? Math.exp(logProbability / tokens.length) : 0,
+    totalMilliseconds: performance.now() - totalStarted,
   }
 }
 
@@ -516,8 +548,8 @@ export async function recognizeFormulaImage(blob: Blob): Promise<RecognitionResu
   try {
     const model = await getRecognizer()
     emitProgress({ stage: 'preprocessing', percent: 2 })
-    const pixels = await preprocessImage(blob, model.config.encoder.image_size)
-    return await runRecognition(model, pixels)
+    const patches = await preprocessImage(blob)
+    return await runRecognition(model, patches)
   } finally {
     recognitionRunning = false
   }
