@@ -1,6 +1,6 @@
 {
   "name": "typstpad",
-  "version": "0.16.0",
+  "version": "0.17.0",
   "type": "module",
   "description": "A simple and elegant online Typst formula editor with real-time preview",
   "engines": {

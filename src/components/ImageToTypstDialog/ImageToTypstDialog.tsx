@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   CheckCircle2,
@@ -6,6 +6,7 @@ import {
   Loader2,
   RotateCcw,
   ScanText,
+  ShieldAlert,
   ShieldCheck,
   Upload,
   X,
@@ -24,6 +25,7 @@ import { useI18n } from '@/i18n'
 import {
   preloadImageRecognizer,
   recognizeFormulaImage,
+  reviewRecognitionDraft,
   subscribeToRecognizerProgress,
   validateFormulaImage,
   type RecognitionResult,
@@ -38,6 +40,15 @@ interface ImageToTypstDialogProps {
 }
 
 type ModelState = 'idle' | 'loading' | 'ready' | 'error'
+
+/** Shows the backtick-quoted parts of a message as code. */
+function withCode(message: string) {
+  return message.split(/(`[^`]+`)/g).map((part, index) =>
+    part.length > 2 && part.startsWith('`') && part.endsWith('`')
+      ? <code key={index} className="rounded bg-destructive/10 px-1 font-mono">{part.slice(1, -1)}</code>
+      : part
+  )
+}
 
 function ImageToTypstDialog({
   onOpenChange,
@@ -56,8 +67,14 @@ function ImageToTypstDialog({
   const [recognizing, setRecognizing] = useState(false)
   const [result, setResult] = useState<RecognitionResult | null>(null)
   const [resultText, setResultText] = useState('')
+  const policyMessageId = useId()
 
   const previewUrl = useMemo(() => (file ? URL.createObjectURL(file) : null), [file])
+  // Checked again on every edit, so fixing the draft clears the warning at once.
+  const review = useMemo(
+    () => (result ? reviewRecognitionDraft(result, resultText) : null),
+    [result, resultText]
+  )
 
   useEffect(() => {
     return () => {
@@ -180,7 +197,7 @@ function ImageToTypstDialog({
   }
 
   const handleUseFormula = () => {
-    if (!result?.accepted || !resultText.trim()) return
+    if (!review?.canInsert) return
     onUseFormula(resultText)
     handleOpenChange(false)
   }
@@ -189,6 +206,14 @@ function ImageToTypstDialog({
   const modelSize = info ? `${(info.modelBytes / 1_000_000).toFixed(1)} MB` : null
   const score = result ? `${Math.round(result.tokenScore * 100)}%` : null
   const elapsed = result ? `${(result.totalMilliseconds / 1000).toFixed(2)} s` : null
+  const policyIssue = review?.policy?.accepted === false ? review.policy : null
+  const resultStatus = !result
+    ? null
+    : !result.text.trim()
+      ? 'rejected'
+      : result.safetyIssue
+        ? 'incomplete'
+        : policyIssue ? 'blocked' : 'ready'
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -388,20 +413,27 @@ function ImageToTypstDialog({
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h3 className="flex items-center gap-2 text-sm font-medium">
-                    {result.accepted ? (
+                    {resultStatus === 'ready' ? (
                       <CheckCircle2 className="h-4 w-4 text-green-600" />
                     ) : (
-                      <AlertTriangle className="h-4 w-4 text-destructive" />
+                      <AlertTriangle
+                        className={cn(
+                          'h-4 w-4',
+                          resultStatus === 'rejected' ? 'text-destructive' : 'text-amber-600 dark:text-amber-400'
+                        )}
+                      />
                     )}
-                    {result.accepted
+                    {resultStatus === 'ready'
                       ? t('imageToTypst.resultReady')
-                      : t('imageToTypst.resultRejected')}
+                      : resultStatus === 'incomplete'
+                        ? t('imageToTypst.resultIncomplete')
+                        : resultStatus === 'blocked'
+                          ? t('imageToTypst.resultBlocked')
+                          : t('imageToTypst.resultRejected')}
                   </h3>
-                  <p className="mt-1 text-xs text-muted-foreground">
-                    {result.accepted
-                      ? t('imageToTypst.resultHelp')
-                      : t(`imageToTypst.issue.${result.safetyIssue ?? 'empty-output'}`)}
-                  </p>
+                  {resultStatus !== 'rejected' && (
+                    <p className="mt-1 text-xs text-muted-foreground">{t('imageToTypst.resultHelp')}</p>
+                  )}
                 </div>
                 <dl className="flex gap-3 text-xs text-muted-foreground">
                   <div>
@@ -420,13 +452,45 @@ function ImageToTypstDialog({
                   </div>
                 </dl>
               </div>
+              {result.safetyIssue && (
+                <div
+                  className="flex gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-100"
+                  role="alert"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <p>{t(`imageToTypst.issue.${result.safetyIssue}`)}</p>
+                </div>
+              )}
               <textarea
                 value={resultText}
                 onChange={(event) => setResultText(event.target.value)}
                 spellCheck={false}
                 aria-label={t('imageToTypst.resultLabel')}
-                className="min-h-28 w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-invalid={policyIssue ? true : undefined}
+                aria-describedby={policyIssue ? policyMessageId : undefined}
+                className={cn(
+                  'min-h-28 w-full resize-y rounded-md border bg-background px-3 py-2 font-mono text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  policyIssue && 'border-destructive/60'
+                )}
               />
+              {/* Announces a check failing or passing as the draft is edited. */}
+              <div id={policyMessageId} aria-live="polite">
+                {policyIssue && (
+                  <div className="flex gap-2 rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="min-w-0 space-y-1">
+                      <p className="font-medium">{t('imageToTypst.policy.title')}</p>
+                      <p>{withCode(t(`imageToTypst.policy.${policyIssue.reason}`))}</p>
+                      {policyIssue.detail && (
+                        <p>
+                          {t('imageToTypst.policy.found')}{' '}
+                          <code className="break-all rounded bg-destructive/10 px-1 font-mono">{policyIssue.detail}</code>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
               <p className="text-[11px] text-muted-foreground">* {t('imageToTypst.scoreHelp')}</p>
             </div>
           )}
@@ -476,7 +540,7 @@ function ImageToTypstDialog({
               <Button
                 type="button"
                 onClick={handleUseFormula}
-                disabled={!result.accepted || !resultText.trim()}
+                disabled={!review?.canInsert}
               >
                 {t('imageToTypst.useInEditor')}
               </Button>

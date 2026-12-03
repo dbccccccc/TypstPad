@@ -1,6 +1,6 @@
 {
   "encoder_type": "siglip2_naflex",
-  "encoder_pretrained_id": "/root/autodl-tmp/typlens-v2-phase2/init/siglip2_naflex_gray_init.safetensors",
+  "encoder_pretrained_id": "google/siglip2-base-patch16-naflex",
   "patch_size": 16,
   "in_channels": 1,
   "max_patches": 1024,

@@ -1,5 +1,5 @@
 // Service Worker for TypstPad - Caches WASM and font files
-const CACHE_NAME = 'typstpad-v5-typlens-v2.0'
+const CACHE_NAME = 'typstpad-v6-typlens-v2.0'
 
 // Resources to cache (large files that benefit most from caching)
 const CACHE_PATTERNS = [

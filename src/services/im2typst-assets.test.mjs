@@ -70,4 +70,38 @@ describe('bundled image recognizer assets', () => {
     expect(sums.length).toBe(Object.keys(manifest.model).length - 1)
     for (const line of sums) expect(manifest.model[line.slice(66)].sha256).toBe(line.slice(0, 64))
   })
+
+  it('is synced to the TypLens v2.0 tag on Hugging Face', () => {
+    const root = resolve(process.cwd(), 'public', 'im2typst')
+    const text = name => readFileSync(resolve(root, 'model', name), 'utf8')
+    const manifest = JSON.parse(readFileSync(resolve(root, 'asset-manifest.json'), 'utf8'))
+    const release = JSON.parse(text('release-manifest.json'))
+    const config = JSON.parse(text('config.json'))
+    const evaluation = JSON.parse(text('evaluation-summary.json'))
+
+    expect(manifest.source).toMatchObject({
+      revision: '941121283f0ba7501d7fedbdcbc642844dbfbd52',
+      github_revision: 'df9ca507844f71c7d2b9d3e9c850f3f716489dac',
+    })
+    expect(manifest.release).toBe(`typlens-v2.0-int4-${manifest.source.revision.slice(0, 12)}`)
+
+    // Upstream's fixes after 622a92b: LF line endings, no training-machine paths,
+    // and the corrected model card.
+    for (const name of Object.keys(manifest.model).filter(name => /\.(json|md|txt)$|^SHA256SUMS$|^LICENSE$/.test(name))) {
+      expect(text(name).includes('\r'), `${name} has CR line endings`).toBe(false)
+      expect(text(name).includes('/root/'), `${name} has a local path`).toBe(false)
+    }
+    expect(config.encoder_pretrained_id).toBe('google/siglip2-base-patch16-naflex')
+    expect(config.encoder_pretrained_id).toBe(release.base_vision_model)
+    const card = text('MODEL_CARD.md')
+    expect(card).toContain(`| \`model.safetensors\` | ${release.artifacts['model.safetensors'].bytes.toLocaleString('en-US')} |`)
+    expect(card).toContain('`Linear(768 → 512, bias=False)` + `RMSNorm(512)`')
+    expect(card).toContain('untied output projection (`lm_head`)')
+    expect(card).toContain(`\`${config.max_position_embeddings.toLocaleString('en-US')}\` decoder positions`)
+    expect(card).toContain('`259,600` train pairs')
+    expect(evaluation.ood_12_sample_v11_vs_v2pro.v2pro_fp32).toMatchObject({
+      eos_rate: '12/12',
+      median_ms_cpu4t: 851.5,
+    })
+  })
 })

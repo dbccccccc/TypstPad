@@ -11,7 +11,12 @@ const PRIVATE_USE_START = 0xe000
 const MAX_LITERALS = 6400
 const IDENTIFIER_CHARACTER = /[A-Za-z0-9_.]/
 
-function protectLiterals(text: string): { skeleton: string; literals: string[] } {
+/**
+ * Replaces each escape and string with a private-use placeholder, so that
+ * scanning the skeleton sees neither `\#` nor the text inside `"…"`. Throws for
+ * an unterminated string or a private-use character in the input.
+ */
+export function protectLiterals(text: string): { skeleton: string; literals: string[] } {
   if (/[-]/u.test(text)) throw new Error('Private-use characters are reserved.')
   let skeleton = ''
   const literals: string[] = []

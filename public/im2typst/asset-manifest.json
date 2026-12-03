@@ -1,6 +1,6 @@
 {
   "schema_version": "local-browser-assets-v2",
-  "release": "typlens-v2.0-int4-622a92b484fd",
+  "release": "typlens-v2.0-int4-941121283f0b",
   "model_name": "TypLens V2-Pro",
   "model_variant": "int4",
   "qualification": "experimental",
@@ -8,30 +8,30 @@
   "onnxruntime_web_version": "1.22.0",
   "source": {
     "repository": "https://huggingface.co/dbcccc/TypLens",
-    "revision": "622a92b484fdf5e9794eb612fd1c96f4a68b26a4",
-    "github_revision": "bfbde7382017903d067ebf9318db4a2d57937a3a",
+    "revision": "941121283f0ba7501d7fedbdcbc642844dbfbd52",
+    "github_revision": "df9ca507844f71c7d2b9d3e9c850f3f716489dac",
     "source_model_sha256": "face81193461a777371eb7c942aee7e04ebc68ff0e2d0b0a0a03c04a9d6a7f6a"
   },
   "model": {
     "INFERENCE.md": {
-      "bytes": 7144,
-      "sha256": "435f4e05d0e7c502f29e6fac6a3d498d334d2a7de57d68c24b8bbeacc89478a9"
+      "bytes": 7108,
+      "sha256": "3c6c496bda7b20c4737a7c1821e818c18c6cb927cd869d93250b11d6feb0b93f"
     },
     "LICENSE": {
       "bytes": 1063,
       "sha256": "f97d1e0ab5068cc84050bc17c63ea8da6861fffc8710f4cb7f69db6c720a4bf6"
     },
     "MODEL_CARD.md": {
-      "bytes": 9395,
-      "sha256": "6f6e7c902667129682c48a6debe392153ebf196b0e89dfe6a3b0f02041e2621e"
+      "bytes": 9482,
+      "sha256": "792a34a625d62eb00ea60d62f697653705d72d5a63ee1f744719fffb99080874"
     },
     "NOTICE.md": {
       "bytes": 3152,
       "sha256": "2da603466981d6b80e79f587731f0fb8156dc0be970a87b2df10f831d7df609c"
     },
     "config.json": {
-      "bytes": 655,
-      "sha256": "401be16e7c8449bfdc5f119aba7a06bfd67f605e88b5ee1198f3db3276e64e59"
+      "bytes": 613,
+      "sha256": "378dfd2e658ad5fad2aa9360cb00f6b39dbf71a3f7f16accbb177720db46eb7e"
     },
     "decoder.int4.onnx.001": {
       "bytes": 14761958,
@@ -58,16 +58,16 @@
       "sha256": "708f23d04ae412d3378f86a18c9d7b43c8e8f0a74c6f91b647304a4b81dd6053"
     },
     "evaluation-summary.json": {
-      "bytes": 3908,
-      "sha256": "5d1c54bbc495d7a58cdaaea63b96eebd6ab56ccc8434e402f6286d0e03e8cb8e"
+      "bytes": 3827,
+      "sha256": "ad88dc72e809eb4c6d89e46f42e0ececcf7ecaf63bb2688b9d0f5f5b2836c35e"
     },
     "licenses/SIGLIP2-APACHE-2.0.txt": {
       "bytes": 10242,
       "sha256": "ea1c4ad182133b1db9e7a3bdd3920f9a3604e239830c8c506627ccb0a57c593d"
     },
     "release-manifest.json": {
-      "bytes": 4165,
-      "sha256": "15d25cafd0d89cf112db60cdb91058002404f6f397df14791349de85e6c64232"
+      "bytes": 3990,
+      "sha256": "8ae6c5dfbe1f4d844ab885d484894466d3c867dadcac9564b625cccc9e9615ac"
     },
     "token-bytes.json": {
       "bytes": 59683,
@@ -79,7 +79,7 @@
     },
     "SHA256SUMS": {
       "bytes": 1357,
-      "sha256": "13740114292b4fbe1d90a914c6f521ffef2a5e44367c8615ce7f07631ebe8eb0"
+      "sha256": "0afc4e311d2b6f2b09aa847a689de9eaaf39ac69bee2e4389c432d5951a17cea"
     }
   },
   "graphs": {

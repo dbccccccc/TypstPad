@@ -1,6 +1,6 @@
 # Model Card — TypLens V2-Pro
 
-For a runnable local browser application, see [browser/README.md](https://github.com/dbccccccc/TypLens/blob/bfbde7382017903d067ebf9318db4a2d57937a3a/browser/README.md).
+For a runnable local browser application, see [browser/README.md](https://github.com/dbccccccc/TypLens/blob/main/browser/README.md).
 The public repository contains inference code, model specifications, and license
 notices only; training scripts and datasets are not redistributed.
 
@@ -22,11 +22,11 @@ Repository name: **TypLens**. Model version: **V2-Pro (`v2.0`)**. Release tag: *
 | --- | --- |
 | Vision encoder | 12-layer SigLIP 2 NaFlex ViT (`google/siglip2-base-patch16-naflex`), hidden size `768`, 12 heads, `16×16` patches, `16×16` base 2D position grid interpolated via antialiased bilinear (`align_corners=False`) |
 | Single-channel grayscale fold | RGB patch projection kernels summed analytically into 1 luminance channel prior to training (verified exact on grayscale inputs, `max_err = 5.07e-7`) |
-| Vision-to-decoder bridge | `RMSNorm(768)` + `Linear(768 → 512, bias=False)` |
-| Autoregressive decoder | 8-layer custom Transformer (`d=512`), **RoPE** (`theta=10000`), **GQA** (`8` query heads / `4` KV heads, `head_dim=64`), **SwiGLU** (`ffn=1536`), **RMSNorm**, tied output embedding |
+| Vision-to-decoder bridge | `Linear(768 → 512, bias=False)` + `RMSNorm(512)` |
+| Autoregressive decoder | 8-layer custom Transformer (`d=512`), **RoPE** (`theta=10000`), **GQA** (`8` query heads / `4` KV heads, `head_dim=64`), **SwiGLU** (`ffn=1536`), **RMSNorm**, untied output projection (`lm_head`) |
 | Vocabulary | `4,096` math-aware byte-level BPE (`5` special tokens + `256` lossless raw byte fallbacks + seeded Typst math primitives + corpus BPE merges) |
-| Context limits | Up to `1,024` vision patches (`max_grid_dim=128`, up to 2,048 px per axis) and `1,536` decoder positions (default generation budget `1,024` tokens) |
-| Total parameters | `121,508,096` (`85.8M` encoder + `35.7M` bridge & decoder) |
+| Context limits | Up to `1,024` vision patches (`max_grid_dim=128`, up to 2,048 px per axis) and `2,048` decoder positions (trained up to `1,536` target tokens; default generation budget `1,024` tokens) |
+| Total parameters | `121,508,096` (`85.4M` encoder + `0.4M` bridge + `35.7M` decoder) |
 
 ---
 
@@ -35,7 +35,7 @@ Repository name: **TypLens**. Model version: **V2-Pro (`v2.0`)**. Release tag: *
 - **Corpus (`974,001` training pairs, printed math only, zero handwriting)**:
   - `OleehyO/latex-formulas` (`cleaned_formulas` ArXiv printed): `479,251` unique compiler-verified formulas (`2×` upweighting on long/multi-line formulas → `628,355` train pairs).
   - `linxy/LaTeX_OCR` (`full` printed split only): `77,371` unique compiler-verified formulas (`86,046` train pairs).
-  - Balanced 4-family native Typst synthetic generator: `260,000` formulas (`35%` multi-line `& =`/`& <=` derivations, `30%` nested calculus/fractions, `20%` dense accents/scripts, `15%` matrices & `cases(...)`) rendered at varied font sizes and DPIs.
+  - Balanced 4-family native Typst synthetic generator: `260,000` formulas generated (`259,600` train pairs, `250` val, `150` frozen test; `35%` multi-line `& =`/`& <=` derivations, `30%` nested calculus/fractions, `20%` dense accents/scripts, `15%` matrices & `cases(...)`) rendered at varied font sizes and DPIs.
 - **Canonicalization & compiler filtering (`v2-typst-canonical-v2`)**:
   - LaTeX formulas converted via Rust `tex2typst`, normalized to idiomatic Typst (`mat(delim: #none, zws, ...)` → `& ... \`, unescaped balanced `(...)`, merged spaced digits, `dot.c` → `dot.op`, `^oo` → `^infinity`), and strictly filtered with **Typst 0.15** so 100% of training/validation/test targets compile cleanly.
   - Strict document-isolated splitting and SHA-256 deduplication prevent image or label leakage between train, validation (`750`), and frozen test (`450`) sets.
@@ -49,11 +49,11 @@ Repository name: **TypLens**. Model version: **V2-Pro (`v2.0`)**. Release tag: *
 
 | Format | Files | Bytes | Decimal MB | Notes |
 | --- | --- | ---: | ---: | --- |
-| Native FP32 | `model.safetensors` | 486,093,544 | 486.1 | Optimizer-free PyTorch weights |
+| Native FP32 | `model.safetensors` | 486,064,528 | 486.1 | Optimizer-free PyTorch weights |
 | Browser Compact INT4 | `onnx/int4/encoder.onnx` + `decoder.onnx` | 84,940,876 | **84.9** | 4-bit symmetric `MatMulNBits` (`block_size=32`), WebGPU-ready |
 | Browser Balanced INT8 | `onnx/int8/encoder.onnx` + `decoder.onnx` | 130,656,170 | **130.7** | Dynamic per-channel `QInt8` `MatMul`/`Gemm`, WASM-ready |
 | Browser Full FP32 | `onnx/fp32/encoder.onnx` + `decoder.onnx` | 486,807,706 | 486.8 | Unquantized ONNX (`max_logit_diff = 4.29e-6` vs PyTorch) |
-| Shared metadata | `token-bytes.json` + `encoder_pos_grid.f32` | 898,900 | 0.9 | 4,096 byte pieces + `16×16×768` base float32 position grid |
+| Shared metadata | `token-bytes.json` + `encoder_pos_grid.f32` | 846,115 | 0.85 | 4,096 byte pieces + `16×16×768` base float32 position grid |
 
 ---
 

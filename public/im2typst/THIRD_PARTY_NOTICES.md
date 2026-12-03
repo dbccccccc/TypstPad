@@ -5,14 +5,14 @@
 TypstPad redistributes only the INT4 encoder and decoder from
 [TypLens V2-Pro](https://github.com/dbccccccc/TypLens), plus the encoder's base
 position-embedding grid, the model metadata, and the token table. The weights
-and metadata, including the model card and license, are pinned to Hugging Face
-revision `622a92b484fdf5e9794eb612fd1c96f4a68b26a4` of
-[dbcccc/TypLens](https://huggingface.co/dbcccc/TypLens). The model card and
-inference contract link to the browser example at GitHub revision
-`bfbde7382017903d067ebf9318db4a2d57937a3a` (release `TypLens-V2`); those links
-are made absolute for this bundle. The TypeScript preprocessor,
-position-embedding interpolation, and formula repair follow that revision's
-MIT-licensed browser implementation and the bundled inference contract.
+and metadata, including the model card and license, are copied unchanged from
+Hugging Face revision `941121283f0ba7501d7fedbdcbc642844dbfbd52` (tag `v2.0`) of
+[dbcccc/TypLens](https://huggingface.co/dbcccc/TypLens). The TypeScript
+preprocessor, position-embedding interpolation, formula repair, and formula
+checks follow the MIT-licensed browser implementation at GitHub revision
+`df9ca507844f71c7d2b9d3e9c850f3f716489dac` (release `TypLens-V2`) of
+[dbccccccc/TypLens](https://github.com/dbccccccc/TypLens) and the bundled
+inference contract.
 
 The project contributions are MIT licensed. The TypLens V2-Pro vision encoder is
 a fine-tuned derivative of Google SigLIP 2 (`google/siglip2-base-patch16-naflex`),

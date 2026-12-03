@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md)
 
-![Version](https://img.shields.io/badge/version-0.16.0-blue)
+![Version](https://img.shields.io/badge/version-0.17.0-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A browser workspace for writing, previewing, and sharing Typst formulas. Type a short expression, adapt a template, or recognize a printed formula from an image. Keep the source editable and export the result wherever you need it.
@@ -112,7 +112,7 @@ Choose **Image to Typst** in the input panel, then select, drop, or paste a PNG,
 
 Recognition runs in the browser without uploading the image. The first use downloads the bundled **TypLens V2-Pro INT4** model and runtime; the model weights are approximately 84.9 MB. Images are converted to grayscale, normalized for background polarity, and cropped around formula content, then divided into at most 1,024 patches of 16×16 pixels while keeping their aspect ratio. The model runs in a Web Worker, so the editor stays responsive during recognition. Check the generated source and preview before choosing **Use in editor**, which replaces the current editor content. Handwriting and full-page documents are outside the intended input.
 
-The model produces native Typst directly. Incomplete generation and invalid tokens are blocked from insertion. As in the upstream browser example, a comma inside `chevron.l … chevron.r` that would split the arguments of `frac` is rewritten as `comma` before the result is shown. For model details and attribution, see the [model card](public/im2typst/model/MODEL_CARD.md), [inference contract](public/im2typst/model/INFERENCE.md), and [third-party notices](public/im2typst/THIRD_PARTY_NOTICES.md).
+The model produces native Typst directly. As in the upstream browser example, a comma inside `chevron.l … chevron.r` that would split the arguments of `frac` is rewritten as `comma` before the result is shown. If recognition stops early, at the 1,024-token limit or on a reserved token, the draft is shown with a warning, and you can complete it before using it. Drafts also go through TypLens's formula checks, which run again on every edit: a draft with Typst code such as `#import` or `#eval`, a comment, a call to anything but a formula function, or unbalanced delimiters cannot be inserted until it is fixed, because the typst.ts renderer would run that code. For model details and attribution, see the [model card](public/im2typst/model/MODEL_CARD.md), [inference contract](public/im2typst/model/INFERENCE.md), and [third-party notices](public/im2typst/THIRD_PARTY_NOTICES.md).
 
 ## Local development
 

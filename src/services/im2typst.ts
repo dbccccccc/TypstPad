@@ -6,6 +6,7 @@ import type {
   WorkerResponse,
 } from './im2typst-worker-protocol'
 import { repairTypstFormula } from './typst-formula-repair'
+import { checkVisualFormulaText, type VisualPolicyResult } from './typst-visual-policy'
 import {
   interpolatePositionGrid,
   prepareTypLensPatches,
@@ -13,7 +14,7 @@ import {
   type TypLensPatches,
 } from './typlens-preprocess'
 
-const MODEL_RELEASE = 'typlens-v2.0-int4-622a92b484fd'
+const MODEL_RELEASE = 'typlens-v2.0-int4-941121283f0b'
 const MODEL_NAME = 'TypLens V2-Pro INT4'
 // Keys of asset-manifest.json's graphs, which list each graph's parts.
 const ENCODER_GRAPH = 'encoder.int4.onnx'
@@ -46,11 +47,15 @@ export interface RecognizerProgress {
 export type RecognitionSafetyIssue = 'empty-output' | 'missing-eos' | 'reserved-token' | 'invalid-utf8'
 
 export interface RecognitionResult {
+  /** Whether decoding finished normally and the text passed the formula checks. */
   accepted: boolean
   decoderMilliseconds: number
   encoderMilliseconds: number
   inputHeight: number
   inputWidth: number
+  /** The formula checks' verdict on text. */
+  policy: VisualPolicyResult
+  /** Why decoding stopped early or produced no usable text. */
   safetyIssue: RecognitionSafetyIssue | null
   text: string
   tokenCount: number
@@ -229,8 +234,42 @@ async function fetchAsset(relativePath: string): Promise<Response> {
   return response
 }
 
+function isArtifactRecord(record: ArtifactRecord | undefined): record is ArtifactRecord {
+  return !!record && Number.isInteger(record.bytes) && record.bytes >= 0 &&
+    typeof record.sha256 === 'string' && /^[0-9a-f]{64}$/.test(record.sha256)
+}
+
+/** Returns a graph's parts and their sizes, which must add up to the graph's size. */
+function graphParts(name: string, manifest: AssetManifest): { parts: string[]; sizes: number[]; bytes: number } {
+  const graph = manifest.graphs?.[name]
+  const parts: string[] = graph && Array.isArray(graph.parts) ? graph.parts : []
+  const sizes = parts.map((part) => manifest.model?.[part]?.bytes ?? NaN)
+  if (
+    !isArtifactRecord(graph) || !parts.length ||
+    !sizes.every((size) => Number.isInteger(size) && size > 0) ||
+    sizes.reduce((sum, size) => sum + size, 0) !== graph.bytes
+  ) {
+    throw new Error(`The model manifest has no valid part list for ${name}.`)
+  }
+  return { parts, sizes, bytes: graph.bytes }
+}
+
+/** Checks the asset manifest against this release before any model file is downloaded. */
+export function validateAssetManifest(manifest: AssetManifest): void {
+  if (
+    manifest?.release !== MODEL_RELEASE || manifest.model_variant !== 'int4' ||
+    !manifest.model || typeof manifest.model !== 'object'
+  ) {
+    throw new Error(`TypstPad requires the bundled ${MODEL_NAME} release.`)
+  }
+  for (const [name, record] of Object.entries(manifest.model)) {
+    if (!isArtifactRecord(record)) throw new Error(`The model manifest has no valid artifact record for ${name}.`)
+  }
+  for (const graph of [ENCODER_GRAPH, DECODER_GRAPH]) graphParts(graph, manifest)
+}
+
 async function verifyArtifact(bytes: Uint8Array, name: string, expected?: ArtifactRecord): Promise<void> {
-  if (!expected || !Number.isInteger(expected.bytes) || !/^[0-9a-f]{64}$/.test(expected.sha256)) {
+  if (!isArtifactRecord(expected)) {
     throw new Error(`The model manifest has no valid artifact record for ${name}.`)
   }
   if (bytes.byteLength !== expected.bytes) {
@@ -262,34 +301,25 @@ async function fetchGraph(
   endPercent: number,
   manifest: AssetManifest
 ): Promise<Uint8Array> {
-  const graph = manifest.graphs?.[name]
-  const parts: string[] = graph && Array.isArray(graph.parts) ? graph.parts : []
-  const partSizes = parts.map((part) => manifest.model[part]?.bytes ?? NaN)
-  if (
-    !graph || !Number.isInteger(graph.bytes) || !parts.length ||
-    !partSizes.every((size) => Number.isInteger(size) && size > 0) ||
-    partSizes.reduce((sum, size) => sum + size, 0) !== graph.bytes
-  ) {
-    throw new Error(`The model manifest has no valid part list for ${name}.`)
-  }
+  const { parts, sizes, bytes: total } = graphParts(name, manifest)
 
   emitProgress({ stage, percent: startPercent })
-  const bytes = new Uint8Array(graph.bytes)
+  const bytes = new Uint8Array(total)
   let loaded = 0
   for (const [index, part] of parts.entries()) {
-    const end = loaded + partSizes[index]
+    const end = loaded + sizes[index]
     for await (const chunk of readChunks(await fetchAsset(`model/${part}`))) {
       if (loaded + chunk.byteLength > end) {
-        throw new Error(`${part} is larger than the ${partSizes[index]} bytes the manifest lists.`)
+        throw new Error(`${part} is larger than the ${sizes[index]} bytes the manifest lists.`)
       }
       bytes.set(chunk, loaded)
       loaded += chunk.byteLength
       emitProgress({
         stage,
-        percent: startPercent + Math.round((endPercent - startPercent) * loaded / graph.bytes),
+        percent: startPercent + Math.round((endPercent - startPercent) * loaded / total),
       })
     }
-    if (loaded !== end) throw new Error(`${part} is smaller than the ${partSizes[index]} bytes the manifest lists.`)
+    if (loaded !== end) throw new Error(`${part} is smaller than the ${sizes[index]} bytes the manifest lists.`)
   }
   return bytes
 }
@@ -325,7 +355,8 @@ function matchesPreprocessing(actual: Record<string, unknown> | undefined): bool
     })
 }
 
-function validateMetadata(
+/** Checks the model metadata against the TypLens V2-Pro inference contract this app implements. */
+export function validateModelMetadata(
   config: ModelConfig,
   release: ReleaseManifest,
   tokenBytes: TokenBytes,
@@ -370,9 +401,7 @@ async function loadRecognizer(): Promise<LoadedRecognizer> {
 
   emitProgress({ stage: 'loadingMetadata', percent: 8 })
   const manifest = await (await fetchAsset('asset-manifest.json')).json() as AssetManifest
-  if (manifest.release !== MODEL_RELEASE || manifest.model_variant !== 'int4') {
-    throw new Error(`TypstPad requires the bundled ${MODEL_NAME} release.`)
-  }
+  validateAssetManifest(manifest)
   const [config, release, tokenBytes, positionBytes] = await Promise.all([
     fetchMetadata<ModelConfig>('config.json', manifest),
     fetchMetadata<ReleaseManifest>('release-manifest.json', manifest),
@@ -382,7 +411,7 @@ async function loadRecognizer(): Promise<LoadedRecognizer> {
   const positionGrid = new Float32Array(
     positionBytes.buffer, positionBytes.byteOffset, positionBytes.byteLength / 4
   )
-  validateMetadata(config, release, tokenBytes, positionGrid)
+  validateModelMetadata(config, release, tokenBytes, positionGrid)
 
   // Split the download progress between the graphs by size.
   const encoderSize = manifest.graphs?.[ENCODER_GRAPH]?.bytes ?? 0
@@ -530,12 +559,13 @@ async function runRecognition(model: LoadedRecognizer, input: TypLensPatches): P
   if (!eosReached) safetyIssue ??= 'missing-eos'
   if (!text.trim()) safetyIssue ??= 'empty-output'
   else text = repairTypstFormula(text).text
+  const policy = checkVisualFormulaText(text)
 
   return {
-    accepted: safetyIssue === null,
+    accepted: safetyIssue === null && policy.accepted,
     decoderMilliseconds, encoderMilliseconds,
     inputHeight: input.gridH * config.patch_size, inputWidth: input.gridW * config.patch_size,
-    safetyIssue, text, tokenCount,
+    policy, safetyIssue, text, tokenCount,
     tokenScore: tokens.length ? Math.exp(logProbability / tokens.length) : 0,
     totalMilliseconds: performance.now() - totalStarted,
   }
@@ -553,6 +583,32 @@ export async function recognizeFormulaImage(blob: Blob): Promise<RecognitionResu
   } finally {
     recognitionRunning = false
   }
+}
+
+export interface DraftReview {
+  /** Whether Use in editor may insert the draft. */
+  canInsert: boolean
+  /** The formula checks' verdict on the draft as edited, or null while it is empty. */
+  policy: VisualPolicyResult | null
+  /**
+   * Why decoding stopped early or failed. Editing does not clear it: only the
+   * person can tell whether the draft is now complete.
+   */
+  recognitionIssue: RecognitionSafetyIssue | null
+}
+
+/**
+ * Decides what the dialog shows for a draft and whether it can be inserted.
+ * A decoding issue such as missing-eos only warns, because the person can
+ * review and complete the draft; the formula checks block insertion until the
+ * draft passes them, and run again on every edit.
+ */
+export function reviewRecognitionDraft(
+  result: Pick<RecognitionResult, 'safetyIssue'>,
+  draft: string
+): DraftReview {
+  const policy = draft.trim() ? checkVisualFormulaText(draft) : null
+  return { canInsert: policy?.accepted === true, policy, recognitionIssue: result.safetyIssue }
 }
 
 export function recognitionToEditorCode(text: string, simplifiedFormulaMode: boolean): string {

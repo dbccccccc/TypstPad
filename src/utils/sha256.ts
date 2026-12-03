@@ -74,9 +74,20 @@ export function sha256HexSync(bytes: Uint8Array): string {
   return Array.from(state, word => word.toString(16).padStart(8, '0')).join('')
 }
 
+/**
+ * Whether the view's memory is a SharedArrayBuffer, which Web Crypto rejects.
+ * The tag check also recognizes buffers from another realm.
+ */
+function isShared(bytes: Uint8Array): boolean {
+  return Object.prototype.toString.call(bytes.buffer) === '[object SharedArrayBuffer]'
+}
+
 /** Hash bytes with Web Crypto when available, falling back to sha256HexSync. */
 export async function sha256Hex(bytes: Uint8Array): Promise<string> {
   if (!globalThis.crypto?.subtle) return sha256HexSync(bytes)
-  const digest = await globalThis.crypto.subtle.digest('SHA-256', new Uint8Array(bytes))
+  // Web Crypto reads only the view's own range, so pass the view itself: the
+  // model graphs are tens of megabytes, and copying them doubles their memory.
+  const input = isShared(bytes) ? new Uint8Array(bytes) : bytes as Uint8Array<ArrayBuffer>
+  const digest = await globalThis.crypto.subtle.digest('SHA-256', input)
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
 }

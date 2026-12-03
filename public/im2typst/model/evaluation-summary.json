@@ -108,8 +108,10 @@
     "v2pro_fp32": {
       "compile": "12/12",
       "cdm_exact": "5/12",
+      "eos_rate": "12/12",
       "mean_cdm_f1": 0.8427,
-      "mean_soft_iou": 0.599
+      "mean_soft_iou": 0.599,
+      "median_ms_cpu4t": 851.5
     }
   },
   "onnx_export_parity": {

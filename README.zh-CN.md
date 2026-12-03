@@ -2,7 +2,7 @@
 
 [English](README.md) · 简体中文
 
-![版本](https://img.shields.io/badge/version-0.16.0-blue)
+![版本](https://img.shields.io/badge/version-0.17.0-blue)
 [![许可证：MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 在浏览器中编写、预览和分享 Typst 公式。直接输入表达式、改写一个模板，或从印刷体公式图片开始。保留可编辑源码，再将排版结果带到需要的地方。
@@ -112,7 +112,7 @@ x &= y + z
 
 识别在浏览器中运行，不会上传图片。首次使用会下载内置的 **TypLens V2-Pro INT4** 模型和运行时，其中模型权重约为 84.9 MB。识别前会将图片转换为灰度、统一背景明暗方向，并围绕公式内容裁切，然后在保持宽高比的前提下划分为最多 1,024 个 16×16 像素的图块。模型在 Web Worker 中运行，识别期间编辑器不会卡顿。检查生成的源码和预览后，再选择**在编辑器中使用**；此操作会替换当前编辑器内容。该功能暂不适合手写内容或整页文档。
 
-模型直接生成原生 Typst。未完整生成或包含无效词元的结果会被阻止插入。与上游浏览器示例一致，显示结果前会把 `chevron.l … chevron.r` 中会拆分 `frac` 参数的逗号改写为 `comma`。模型细节与来源可查阅[模型说明](public/im2typst/model/MODEL_CARD.md)、[推理规范](public/im2typst/model/INFERENCE.md)和[第三方声明](public/im2typst/THIRD_PARTY_NOTICES.md)。
+模型直接生成原生 Typst。与上游浏览器示例一致，显示结果前会把 `chevron.l … chevron.r` 中会拆分 `frac` 参数的逗号改写为 `comma`。如果识别提前停止（达到 1,024 个词元上限或生成保留词元），草稿会附带警告显示，补全后即可使用。草稿还需通过 TypLens 的公式检查，每次编辑后都会重新检查：含有 `#import`、`#eval` 等 Typst 代码、注释、非公式函数调用或括号不配对的草稿需修正后才能插入，因为 typst.ts 渲染器会执行这些代码。模型细节与来源可查阅[模型说明](public/im2typst/model/MODEL_CARD.md)、[推理规范](public/im2typst/model/INFERENCE.md)和[第三方声明](public/im2typst/THIRD_PARTY_NOTICES.md)。
 
 ## 本地开发
 
